@@ -5,142 +5,25 @@ if(TARGET torch::cudart)
   return()
 endif()
 
-# sccache is only supported in CMake master and not in the newest official
-# release (3.11.3) yet. Hence we need our own Modules_CUDA_fix to enable sccache.
-list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_LIST_DIR}/../Modules_CUDA_fix)
-
-# We don't want to statically link cudart, because we rely on it's dynamic linkage in
-# python (follow along torch/cuda/__init__.py and usage of cudaGetErrorName).
-# Technically, we can link cudart here statically, and link libtorch_python.so
-# to a dynamic libcudart.so, but that's just wasteful.
-# However, on Windows, if this one gets switched off, the error "cuda: unknown error"
-# will be raised when running the following code:
-# >>> import torch
-# >>> torch.cuda.is_available()
-# >>> torch.cuda.current_device()
-# More details can be found in the following links.
-# https://github.com/pytorch/pytorch/issues/20635
-# https://github.com/pytorch/pytorch/issues/17108
-if(NOT MSVC)
-  set(CUDA_USE_STATIC_CUDA_RUNTIME OFF CACHE INTERNAL "")
-endif()
-
-# Find CUDA.
-find_package(CUDA)
-if(NOT CUDA_FOUND)
-  # If user explicitly set USE_CUDA=1, error out instead of falling back
-  if(_USE_CUDA_EXPLICITLY_SET AND USE_CUDA)
-    message(FATAL_ERROR
-      "PyTorch: CUDA was explicitly requested (USE_CUDA=1) but cannot be found. "
-      "Please check your CUDA installation, ensure CUDA toolkit is installed, "
-      "and that CUDA_HOME or CMAKE_CUDA_COMPILER is set correctly. "
-      "If you want to build without CUDA, please set USE_CUDA=0.")
-  endif()
-
-  message(WARNING
-    "PyTorch: CUDA cannot be found. Depending on whether you are building "
-    "PyTorch or a PyTorch dependent library, the next warning / error will "
-    "give you more info.")
-  set(CAFFE2_USE_CUDA OFF)
+# Discover the compiler and libraries through CMake's native CUDA support.
+include("${CMAKE_CURRENT_LIST_DIR}/cuda_discovery.cmake")
+if(NOT CAFFE2_USE_CUDA)
   return()
-endif()
-
-# Enable CUDA language support
-set(CUDAToolkit_ROOT "${CUDA_TOOLKIT_ROOT_DIR}")
-# Pass clang as host compiler, which according to the docs
-# Must be done before CUDA language is enabled, see
-# https://cmake.org/cmake/help/v3.15/variable/CMAKE_CUDA_HOST_COMPILER.html
-if("${CMAKE_CXX_COMPILER_ID}" MATCHES "Clang")
-  set(CMAKE_CUDA_HOST_COMPILER "${CMAKE_CXX_COMPILER}")
-endif()
-enable_language(CUDA)
-if("X${CMAKE_CUDA_STANDARD}" STREQUAL "X" )
-  set(CMAKE_CUDA_STANDARD ${CMAKE_CXX_STANDARD})
-endif()
-set(CMAKE_CUDA_STANDARD_REQUIRED ON)
-
-find_package(CUDAToolkit REQUIRED)
-
-if(NOT CMAKE_CUDA_COMPILER_VERSION VERSION_EQUAL CUDAToolkit_VERSION)
-  message(FATAL_ERROR "Found two conflicting CUDA versions:\n"
-                      "V${CMAKE_CUDA_COMPILER_VERSION} in '${CUDA_INCLUDE_DIRS}' and\n"
-                      "V${CUDAToolkit_VERSION} in '${CUDAToolkit_INCLUDE_DIRS}'")
-endif()
-
-message(STATUS "PyTorch: CUDA detected: " ${CUDA_VERSION})
-message(STATUS "PyTorch: CUDA nvcc is: " ${CUDA_NVCC_EXECUTABLE})
-message(STATUS "PyTorch: CUDA toolkit directory: " ${CUDA_TOOLKIT_ROOT_DIR})
-if(CUDA_VERSION VERSION_LESS 12.6)
-  message(FATAL_ERROR "PyTorch requires CUDA 12.6 or above.")
-endif()
-
-if(CUDA_FOUND)
-  # Sometimes, we may mismatch nvcc with the CUDA headers we are
-  # compiling with, e.g., if a ccache nvcc is fed to us by CUDA_NVCC_EXECUTABLE
-  # but the PATH is not consistent with CUDA_HOME.  It's better safe
-  # than sorry: make sure everything is consistent.
-  if(MSVC AND CMAKE_GENERATOR MATCHES "Visual Studio")
-    # When using Visual Studio, it attempts to lock the whole binary dir when
-    # `try_run` is called, which will cause the build to fail.
-    string(RANDOM BUILD_SUFFIX)
-    set(PROJECT_RANDOM_BINARY_DIR "${PROJECT_BINARY_DIR}/${BUILD_SUFFIX}")
-  else()
-    set(PROJECT_RANDOM_BINARY_DIR "${PROJECT_BINARY_DIR}")
-  endif()
-  set(file "${PROJECT_BINARY_DIR}/detect_cuda_version.cc")
-  file(WRITE ${file} ""
-    "#include <cuda.h>\n"
-    "#include <cstdio>\n"
-    "int main() {\n"
-    "  printf(\"%d.%d\", CUDA_VERSION / 1000, (CUDA_VERSION / 10) % 100);\n"
-    "  return 0;\n"
-    "}\n"
-    )
-  if(NOT CMAKE_CROSSCOMPILING)
-    try_run(run_result compile_result ${PROJECT_RANDOM_BINARY_DIR} ${file}
-      CMAKE_FLAGS "-DINCLUDE_DIRECTORIES=${CUDA_INCLUDE_DIRS}"
-      LINK_LIBRARIES ${CUDA_LIBRARIES}
-      RUN_OUTPUT_VARIABLE cuda_version_from_header
-      COMPILE_OUTPUT_VARIABLE output_var
-      )
-    if(NOT compile_result)
-      message(FATAL_ERROR "PyTorch: Couldn't determine version from header: " ${output_var})
-    endif()
-    message(STATUS "PyTorch: Header version is: " ${cuda_version_from_header})
-    if(NOT cuda_version_from_header STREQUAL ${CUDA_VERSION_STRING})
-      # Force CUDA to be processed for again next time
-      # TODO: I'm not sure if this counts as an implementation detail of
-      # FindCUDA
-      set(cuda_version_from_findcuda ${CUDA_VERSION_STRING})
-      unset(CUDA_TOOLKIT_ROOT_DIR_INTERNAL CACHE)
-      # Not strictly necessary, but for good luck.
-      unset(CUDA_VERSION CACHE)
-      # Error out
-      message(FATAL_ERROR "FindCUDA says CUDA version is ${cuda_version_from_findcuda} (usually determined by nvcc), "
-        "but the CUDA headers say the version is ${cuda_version_from_header}.  This often occurs "
-        "when you set both CUDA_HOME and CUDA_NVCC_EXECUTABLE to "
-        "non-standard locations, without also setting PATH to point to the correct nvcc.  "
-        "Perhaps, try re-running this command again with PATH=${CUDA_TOOLKIT_ROOT_DIR}/bin:$PATH.  "
-        "See above log messages for more diagnostics, and see https://github.com/pytorch/pytorch/issues/8092 for more details.")
-    endif()
-  endif()
 endif()
 
 # ---[ CUDA libraries wrapper
 
-# find libnvrtc.so
-set(CUDA_NVRTC_LIB "${CUDA_nvrtc_LIBRARY}" CACHE FILEPATH "")
+# The hash and driver-free wrapper need the file selected by CMake's target.
+if(TARGET CUDA::nvrtc)
+  get_target_property(CUDA_NVRTC_LIB CUDA::nvrtc IMPORTED_LOCATION)
+endif()
 if(CUDA_NVRTC_LIB AND NOT CUDA_NVRTC_SHORTHASH)
   file(SHA256 "${CUDA_NVRTC_LIB}" _cuda_nvrtc_sha256)
   string(SUBSTRING "${_cuda_nvrtc_sha256}" 0 8 CUDA_NVRTC_SHORTHASH)
   message(STATUS "${CUDA_NVRTC_LIB} shorthash is ${CUDA_NVRTC_SHORTHASH}")
 endif()
 
-# Create new style imported libraries.
-# Several of these libraries have a hardcoded path if CAFFE2_STATIC_LINK_CUDA
-# is set. This path is where sane CUDA installations have their static
-# libraries installed. This flag should only be used for binary builds, so
-# end-users should never have this flag set.
+# Keep the public PyTorch target names as wrappers around CMake's CUDA targets.
 
 # cuda
 add_library(caffe2::cuda INTERFACE IMPORTED)
@@ -316,6 +199,9 @@ if(MSVC AND CMAKE_GENERATOR STREQUAL "Ninja" AND NOT DEFINED ENV{CUDAHOSTCXX})
 endif()
 
 # setting nvcc arch flags
+# Keep PyTorch's architecture names and +PTX behavior for now. Load only the
+# selector, without loading FindCUDA or its legacy compilation macros.
+include("${CMAKE_CURRENT_LIST_DIR}/../Modules_CUDA_fix/upstream/FindCUDA/select_compute_arch.cmake")
 torch_cuda_get_nvcc_gencode_flag(NVCC_FLAGS_EXTRA)
 # CMake 3.18 adds integrated support for architecture selection, but we can't rely on it
 if(DEFINED CMAKE_CUDA_ARCHITECTURES)

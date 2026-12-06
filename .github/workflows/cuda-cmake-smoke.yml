@@ -1,0 +1,55 @@
+name: Native CUDA CMake smoke
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/cuda-cmake-smoke.yml
+      - cmake/public/cuda*.cmake
+      - cmake/Modules/**
+      - cmake/tests/cuda/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cuda: 12.6.3-devel-ubuntu22.04
+            cmake: 3.27.9
+          - cuda: 13.0.2-devel-ubuntu24.04
+            cmake: 4.0.3
+    container: nvidia/cuda:${{ matrix.cuda }}
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ninja-build python3-venv
+          python3 -m venv /tmp/cmake-env
+          /tmp/cmake-env/bin/pip install cmake==${{ matrix.cmake }}
+          echo /tmp/cmake-env/bin >> "$GITHUB_PATH"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          sparse-checkout: cmake
+      - name: Check optional CUDA behavior
+        run: python3 cmake/tests/cuda/test_discovery.py -v
+      - name: Build and run with a native toolkit root hint
+        run: |
+          cmake -S cmake/tests/cuda -B /tmp/cuda-root -G Ninja \
+            -DCUDAToolkit_ROOT=/usr/local/cuda
+          cmake --build /tmp/cuda-root
+          /tmp/cuda-root/cuda_discovery_smoke
+      - name: Build and run with an explicit compiler and static CUDA libraries
+        env:
+          CUDACXX: /usr/local/cuda/bin/nvcc
+        run: |
+          cmake -S cmake/tests/cuda -B /tmp/cuda-compiler -G Ninja \
+            -DCAFFE2_STATIC_LINK_CUDA=ON
+          cmake --build /tmp/cuda-compiler
+          /tmp/cuda-compiler/cuda_discovery_smoke
