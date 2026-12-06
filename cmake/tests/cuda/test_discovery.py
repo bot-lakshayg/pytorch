@@ -1,10 +1,10 @@
 """Check optional CUDA configuration and diagnostics without a CUDA install."""
 
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 
 class CudaDiscoveryTest(unittest.TestCase):
@@ -42,9 +42,7 @@ class CudaDiscoveryTest(unittest.TestCase):
             )
 
     def test_optional_cuda_falls_back(self):
-        result = self.configure(
-            "-DTEST_CUDA_REQUIRED=OFF", "-DTEST_EXPECT_NO_CUDA=ON"
-        )
+        result = self.configure("-DTEST_CUDA_REQUIRED=OFF", "-DTEST_EXPECT_NO_CUDA=ON")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("Optional CUDA fallback passed", result.stdout)
 
