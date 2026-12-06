@@ -28,9 +28,8 @@ if(USE_CUDA)
   set(CAFFE2_USE_NVRTC ${USE_NVRTC})
   include(${CMAKE_CURRENT_LIST_DIR}/public/cuda.cmake)
   if(CAFFE2_USE_CUDA)
-    # A helper variable recording the list of Caffe2 dependent libraries
-    # torch::cudart is dealt with separately, due to CUDA_ADD_LIBRARY
-    # design reason (it adds CUDA_LIBRARIES itself).
+    # A helper variable recording the list of Caffe2 dependent libraries.
+    # CUDA targets link torch::cudart separately.
     set(Caffe2_PUBLIC_CUDA_DEPENDENCY_LIBS )
     list(APPEND Caffe2_CUDA_DEPENDENCY_LIBS caffe2::cufft caffe2::cublas)
     if(CAFFE2_USE_CUDNN)
@@ -1283,9 +1282,14 @@ if(USE_DISTRIBUTED AND USE_TENSORPIPE)
     include_directories(BEFORE SYSTEM ${CMAKE_CURRENT_LIST_DIR}/../third_party/tensorpipe/third_party/libuv/include)
     set(TP_STATIC_OR_SHARED STATIC CACHE STRING "" FORCE)
 
-    # Tensorpipe uses cuda_add_library
+    # TensorPipe still uses FindCUDA and cuda_add_library. Keep the vendored
+    # module private to this dependency until its build is migrated too.
+    set(_torch_saved_cuda_module_path "${CMAKE_MODULE_PATH}")
+    list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/Modules_CUDA_fix")
     torch_update_find_cuda_flags()
     add_subdirectory(${PROJECT_SOURCE_DIR}/third_party/tensorpipe)
+    set(CMAKE_MODULE_PATH "${_torch_saved_cuda_module_path}")
+    unset(_torch_saved_cuda_module_path)
     # Suppress warning to unblock libnop compilation by clang-17
     # See https://github.com/pytorch/pytorch/issues/151316
     target_compile_options_if_supported(tensorpipe -Wno-missing-template-arg-list-after-template-kw)

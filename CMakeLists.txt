@@ -46,8 +46,6 @@
 cmake_minimum_required(VERSION 3.27 FATAL_ERROR)
 
 cmake_policy(SET CMP0126 OLD)
-# Don't remove the FindCUDA module
-cmake_policy(SET CMP0146 OLD)
 
 # Prohibit in-source builds
 if(${CMAKE_SOURCE_DIR} STREQUAL ${CMAKE_BINARY_DIR})
@@ -1574,6 +1572,7 @@ if(BUILD_SHARED_LIBS)
     COMPONENT dev)
   install(
     FILES ${PROJECT_SOURCE_DIR}/cmake/public/cuda.cmake
+          ${PROJECT_SOURCE_DIR}/cmake/public/cuda_discovery.cmake
           ${PROJECT_SOURCE_DIR}/cmake/public/xpu.cmake
           ${PROJECT_SOURCE_DIR}/cmake/public/glog.cmake
           ${PROJECT_SOURCE_DIR}/cmake/public/gflags.cmake
@@ -1589,7 +1588,7 @@ if(BUILD_SHARED_LIBS)
     DESTINATION share/cmake/Caffe2/
     COMPONENT dev)
   install(
-    FILES ${PROJECT_SOURCE_DIR}/cmake/Modules/FindCUDAToolkit.cmake
+    FILES ${PROJECT_SOURCE_DIR}/cmake/Modules/FindCUDNN.cmake
     DESTINATION share/cmake/Caffe2/
     COMPONENT dev)
   install(
