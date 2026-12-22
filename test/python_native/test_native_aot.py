@@ -338,6 +338,25 @@ class TestNativeAotTopK(TestCase):
             self.assertTrue(r["gather_ok"], f"gather mismatch for {case}")
 
     @skipIfNoJitTopk
+    def test_radix_top50_jit(self):
+        cases = [
+            {"dtype": "float32", "n": 2048, "k": 50},
+            {"dtype": "float32", "n": 4096, "k": 50},
+            {"dtype": "float32", "n": 2048, "k": 50, "det": True},
+            {"dtype": "bfloat16", "n": 2048, "k": 50},
+            {"dtype": "float32", "n": 1024, "k": 50},
+        ]
+        sm10x = torch.cuda.get_device_capability()[0] == 10
+        results = _run_probe(cases, {})
+        self.assertEqual(
+            [r["ran_dsl"] for r in results], [sm10x, sm10x, False, False, False]
+        )
+        for case, result in zip(cases, results):
+            with self.subTest(case=case):
+                self.assertTrue(result["values_ok"])
+                self.assertTrue(result["gather_ok"])
+
+    @skipIfNoJitTopk
     def test_shared_policy_cases_route_to_jit_without_aot(self):
         cases = [
             *({"dtype": "float32", "n": n, "k": 16} for n in (64, 128, 256, 512, 1024)),
