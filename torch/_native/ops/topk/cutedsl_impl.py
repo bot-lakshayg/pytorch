@@ -9,9 +9,9 @@ Two kernels, picked by dtype, capability, K, and N - see ``aot.py``:
     ``(value desc, idx asc)`` order which doesn't match aten's small-K
     CUDA kernel - same gather invariant though.
 
-  * Fused radix-select (larger K): K in {64, 128, 256, 512, 1024}.
+  * Fused radix-select (larger K): K in {50, 64, 128, 256, 512, 1024}.
     Four radix byte passes over smem histograms, then a cooperative
-    bitonic sort of the K survivors. Two phase-2/phase-3 specialisations:
+    bitonic sort (64 survivors for K=50). Two phase-2/phase-3 specialisations:
       - Deterministic (under ``torch.use_deterministic_algorithms``):
         block-wide prefix-sum gather + lex ``(ord, -idx)`` sort.
         Bit-exact match to aten on values and indices.
@@ -28,6 +28,7 @@ Per-kernel additional eligibility:
   - register: fp32, K in {16, 32}, N in the measured exact-N set
   - radix: fp32/bf16, K in {64, 128, 256, 512, 1024}, N above the
     dtype/capability threshold, and ``N % 4 == 0`` (128-bit vector loads)
+  - JIT only: K=50, fp32, SM10x, N in {2048, 4096}, non-deterministic mode
 
 Anything else falls through to aten.
 """
@@ -47,7 +48,7 @@ from ._common import (
 from .aot import _kernel_for, _RADIX_KS as _AOT_RADIX_KS, _RADIX_MIN_N, _REGISTER_NS
 
 
-_RADIX_KS: frozenset[int] = frozenset(_AOT_RADIX_KS)
+_RADIX_KS: frozenset[int] = frozenset((*_AOT_RADIX_KS, 50))
 _REGISTER_KS: frozenset[int] = frozenset(_REGISTER_NS)
 _SUPPORTED_KS: frozenset[int] = _RADIX_KS | _REGISTER_KS
 _REGISTER_N_RANGE: dict[int, tuple[int, int]] = {
@@ -92,7 +93,15 @@ def _eligible(
     if self.const_data_ptr() % (4 * self.element_size()):  # type: ignore[attr-defined]
         return False
     N = self.shape[-1] if self.ndim >= 1 else 0
-    if _kernel_for(_DTYPE_NAMES[self.dtype], N, k, major) is None:
+    if k == 50:
+        if (
+            self.dtype != torch.float32
+            or major != 10
+            or N not in (2048, 4096)
+            or torch.are_deterministic_algorithms_enabled()
+        ):
+            return False
+    elif _kernel_for(_DTYPE_NAMES[self.dtype], N, k, major) is None:
         return False
     # Performance gate: reject shapes where aten is faster. One CTA per
     # row (radix) or one warp per row (register) - either way row_count
@@ -141,12 +150,9 @@ def _run(self: torch.Tensor, k: int) -> tuple[torch.Tensor, torch.Tensor]:
     from .cutedsl_kernels import topk_radix, topk_register
 
     self_2d = flatten_last_dim(self)
-    N = self_2d.shape[-1]
-    major = _device_major(self.device.index or 0)
-    kernel = _kernel_for(_DTYPE_NAMES[self.dtype], N, k, major)
 
     def _launch() -> tuple[torch.Tensor, torch.Tensor]:
-        if kernel == "register":
+        if k in _REGISTER_KS:
             return topk_register(self_2d, k)
         # Pick the deterministic kernel under torch.use_deterministic_algorithms
         # (kept off by default for perf; the non-det kernel still produces

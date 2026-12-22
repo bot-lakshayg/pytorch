@@ -2,7 +2,7 @@
 
 Two kernels live here, picked by K and N in ``cutedsl_impl.py``:
 
-``topk_radix`` - fused radix-select for K in {64,128,256,512,1024}.
+``topk_radix`` - fused radix-select for K in {50,64,128,256,512,1024}.
 Layout per CTA (one row):
   * Phase 1 - four radix byte passes (MSB to LSB) build shared-memory
     histograms via smem atomic-add; thread 0 scans descending to locate
@@ -184,6 +184,11 @@ def _block_excl_prefix_i32(
     return excl_pfx, total
 
 
+def _radix_sort_k(k: int) -> int:
+    # Bitonic sort needs a power of two. Only store the requested prefix.
+    return 1 << (k - 1).bit_length()
+
+
 class _RadixSelectTopK:
     """One-CTA-per-row fused radix-select + bitonic sort.
 
@@ -219,6 +224,8 @@ class _RadixSelectTopK:
         fixed_vec_iters: int | None = None,
         min_blocks_per_mp: int = 0,
     ):
+        self.output_k = K
+        K = _radix_sort_k(K)
         self.K = K
         self.deterministic = deterministic
         self.in_dtype = in_dtype
@@ -678,7 +685,7 @@ class _RadixSelectTopK:
         # Phase 4: results to gmem. Values narrow back to the input dtype
         # (exact for bf16: every survivor originated as a bf16 value);
         # indices widen to the output index dtype.
-        if tidx < K:
+        if tidx < const_expr(self.output_k):
             mValues[row, tidx] = IN_DTYPE(s_vals[tidx])
             mIndices[row, tidx] = INDEX_DTYPE(s_idxs[tidx])
 
@@ -874,7 +881,9 @@ def topk_radix(
     M, N = x.shape
     from .aot import _specialization
 
-    scalar_tail_iters, fixed_vec_iters = _specialization(N, k, deterministic)
+    scalar_tail_iters, fixed_vec_iters = _specialization(
+        N, _radix_sort_k(k), deterministic
+    )
     dtype = "float32" if x.dtype == torch.float32 else "bfloat16"
     out_v = torch.empty(M, k, dtype=x.dtype, device=x.device)
     out_i = torch.empty(M, k, dtype=torch.int64, device=x.device)
